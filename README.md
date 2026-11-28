@@ -1,6 +1,6 @@
 # MIRROR — Metacognitive AI
 
-**Public β** · [MIRRORを開く](https://mirror-metacognitive-ai.sunny-seed-0354.chatgpt.site)
+**Public β** · [MIRRORを開く](https://masato-mirror.pages.dev)
 
 実験的なβ版です。APIキーは利用者自身のものを設定します。ChatGPTの契約とは別にOpenAI APIの利用料が発生します。
 
