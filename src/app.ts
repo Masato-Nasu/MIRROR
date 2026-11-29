@@ -1,3 +1,4 @@
+import {fetchWithModelConsent} from './confirm.mjs';
 import type {Turn,Mode,Hypothesis,Answer,ImageAttachment,ReasoningEffort} from './core.ts';
 type StoredTurn=Turn&{session:string;demo?:boolean;comparisonRevealed?:boolean;images?:ImageAttachment[]};
 type State={version:1;turns:StoredTurn[];hypotheses:Hypothesis[];session:string};
@@ -7,7 +8,7 @@ let state:State={version:1,turns:[],hypotheses:[],session:crypto.randomUUID()};
 let pendingImages:ImageAttachment[]=[],imageBusy=false;
 let mode:Mode='REFLECT',key='',persist=localStorage.getItem('mirror.persist')==='true',busy=false,controller:AbortController|null=null;
 const initialConversation=$('#conversation').innerHTML,initialObservations=$('#observations').innerHTML;
-let models={cognition:'gpt-6.1-sol',meta:'gpt-6.1-sol'};
+let models={cognition:'mirror-quality',meta:'mirror-quality'};
 let reasoningEffort:ReasoningEffort='high';
 try{const effort=localStorage.getItem('mirror.effort');if(['low','medium','high'].includes(effort??''))reasoningEffort=effort as ReasoningEffort;}catch{}
 try{const m=JSON.parse(localStorage.getItem('mirror.models')??'null');if(m&&typeof m.cognition==='string'&&typeof m.meta==='string')models=m;if(persist){const s=JSON.parse(localStorage.getItem('mirror.state')??'null');if(validState(s))state=s;}}catch{status('端末データを読み込めませんでした。');}
@@ -45,7 +46,7 @@ $('#composer').onsubmit=async e=>{
  const history=histories.flatMap((h,i)=>[h,{role:'assistant' as const,content:current[i].final.answer}]);
  controller=new AbortController();setBusy(true);status((/https?:\/\//.test(question)?'URL本文を取得 → ':'')+models.cognition+' / '+reasoningEffort+' · COGNITION → '+(mode==='NORMAL'?'回答中…':'METACOGNITION · 処理中…'));
  try{
-  const res=await fetch('/api/run',{method:'POST',signal:controller.signal,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({question,mode,cognitionModel:models.cognition,metaModel:models.meta,reasoningEffort,history,observerFeedback:mode==='REFLECT'?observerFeedback:[],images:sentImages,hypotheses:state.hypotheses.slice(-30)})});
+  const res=await fetchWithModelConsent('/api/run',{method:'POST',signal:controller.signal,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({question,mode,cognitionModel:models.cognition,metaModel:models.meta,reasoningEffort,history,observerFeedback:mode==='REFLECT'?observerFeedback:[],images:sentImages,hypotheses:state.hypotheses.slice(-30)})});
   const result=await res.json();if(!res.ok)throw Error(result.error??'通信に失敗しました。');
   const turn:StoredTurn={...result,session:state.session,images:sentImages,imageNames:sentImages.map(i=>i.name)};if(!validState({version:1,session:state.session,turns:[turn],hypotheses:[]}))throw Error('応答の形式が不正です。');
   state.turns.push(turn);pruneImageMemory();if(state.turns.length>500)state.turns.shift();for(const f of turn.observation?.findings??[])state.hypotheses.push({...f,id:crypto.randomUUID(),turnId:turn.id,question});state.hypotheses=state.hypotheses.slice(-500);pendingImages=[];renderAttachments();save();render();$<HTMLTextAreaElement>('#question').value='';status(`${mode} · ${turn.usage.calls} API calls · ${turn.usage.input} input / ${turn.usage.output} output tokens${turn.revised?' · 再検討1回':''}${turn.feedbackUsed?' · 過去の観察・仮説 '+turn.feedbackUsed+'件を認知層へ共有':''}`);
@@ -110,8 +111,8 @@ function turnImagesHtml(turn:StoredTurn){if(turn.images?.length)return `<div cla
 $('#conversation').addEventListener('click',event=>{const button=(event.target as HTMLElement).closest<HTMLElement>('[data-view-image]');if(!button)return;const turn=state.turns.find(t=>t.id===button.dataset.viewImage);const image=turn?.images?.[Number(button.dataset.imageIndex)];if(!image)return;$<HTMLImageElement>('#fullImage').src=image.dataUrl;$('#imageTitle').textContent=image.name;openDialog('#imageDialog');});
 function pruneImageMemory(){let budget=6;for(let i=state.turns.length-1;i>=0;i--){const images=state.turns[i].images??[];state.turns[i].images=budget>0?images.slice(-budget):[];budget-=state.turns[i].images!.length;}}
 
-const qualityPresets:Record<string,{cognition:string;meta:string;effort:ReasoningEffort}>={quality:{cognition:'gpt-6.1-sol',meta:'gpt-6.1-sol',effort:'high'},maximum:{cognition:'gpt-6-astra',meta:'gpt-6-astra',effort:'high'},economy:{cognition:'gpt-4.1-mini',meta:'gpt-4.1-mini',effort:'medium'}};
-function updateQualityNotice(){const advanced=/^gpt-6(?:[.-])/.test(models.cognition)||/^gpt-6(?:[.-])/.test(models.meta);$('#activeQuality').textContent=`${models.cognition} / 観察 ${models.meta}${advanced?' · 推論 '+reasoningEffort+' · 軽量設定より時間・API利用料が増えます。':' · 軽量モデル使用中。設定の「品質優先」で上位モデルへ切り替えられます。'}`;}
+const qualityPresets:Record<string,{cognition:string;meta:string;effort:ReasoningEffort}>={quality:{cognition:'mirror-quality',meta:'mirror-quality',effort:'high'},maximum:{cognition:'mirror-maximum',meta:'mirror-maximum',effort:'high'},economy:{cognition:'mirror-economy',meta:'mirror-economy',effort:'medium'}};
+function updateQualityNotice(){const advanced=[models.cognition,models.meta].some(m=>['mirror-quality','mirror-maximum'].includes(m))||/^gpt-6(?:[.-])/.test(models.cognition)||/^gpt-6(?:[.-])/.test(models.meta);$('#activeQuality').textContent=`${models.cognition} / 観察 ${models.meta}${advanced?' · 推論 '+reasoningEffort+' · 軽量設定より時間・API利用料が増えます。':' · 軽量モデル使用中。設定の「品質優先」で上位モデルへ切り替えられます。'}`;}
 function updateQualityPreset(){const cognition=$<HTMLInputElement>('#cogModel').value,meta=$<HTMLInputElement>('#metaModel').value;const preset=Object.entries(qualityPresets).find(([,p])=>p.cognition===cognition&&p.meta===meta)?.[0]??'custom';$<HTMLSelectElement>('#qualityPreset').value=preset;$('#qualityHint').textContent=preset==='maximum'?'難しい問いを重視する設定です。API利用料・応答時間が増えます。':preset==='quality'?'内容の深さを優先する設定です。軽量モデルより時間とAPI利用料が増えます。':preset==='economy'?'速度・費用を優先する設定です。回答の深さには限界があります。':'役割ごとにモデルを指定します。上位の観察AIが高性能である必要はありません。';}
 $('#qualityPreset').onchange=()=>{const p=qualityPresets[$<HTMLSelectElement>('#qualityPreset').value];if(!p){$('#qualityHint').textContent='役割ごとにモデルを指定してください。';return;}$<HTMLInputElement>('#cogModel').value=p.cognition;$<HTMLInputElement>('#metaModel').value=p.meta;$<HTMLSelectElement>('#reasoningEffort').value=p.effort;updateQualityPreset();};
 $('#cogModel').addEventListener('input',updateQualityPreset);$('#metaModel').addEventListener('input',updateQualityPreset);

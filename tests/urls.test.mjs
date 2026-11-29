@@ -45,6 +45,12 @@ test('Both AI layers receive identical source records and bounded historic excer
 test('Cloudflare reader: HTML extraction, DNS, D1 protection and shared model context run end-to-end',async()=>{
  const calls=[];let pageCalls=0;
  const mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:readFileSync('worker/index.js','utf8'),compatibilityDate:'2026-10-30',d1Databases:['DB'],outboundService:async req=>{
+  if (req.url === 'https://masato-lab.pages.dev/shared/ai/policy.json') {
+    assert.equal(req.headers.has('Authorization'),false);
+    return Response.json({profiles:{},prices:{openai:{}}});
+  }
+  if (req.url === 'https://api.openai.com/v1/models') return Response.json({data:['gpt-6.1-sol','gpt-6-astra','gpt-4.1-mini'].map(id=>({id}))});
+
   const url=new URL(req.url);
   if(url.hostname==='cloudflare-dns.com'){assert.equal(req.headers.has('Authorization'),false);return dns();}
   if(url.hostname==='reader.example.org'){pageCalls++;assert.equal(req.headers.has('Authorization'),false);assert.equal(req.headers.has('Cookie'),false);return new Response('<html><head><title>Test Article</title><script>SECRET_SCRIPT</script></head><body><nav>SECRET_NAV</nav><article><h1>Public article</h1><p>'+('Public evidence for the discussion. '.repeat(10))+'</p></article><script>SECRET_BODY_SCRIPT</script><footer>SECRET_FOOTER</footer></body></html>',{headers:{'Content-Type':'text/html'}});}
@@ -77,6 +83,12 @@ test('Cloudflare dynamic portfolio: public JSON and sampled image pixels reach b
  const portfolio=Array.from({length:5},(_,i)=>({title:'Visible Work '+i,description:'A substantial public work description. '.repeat(8),image:'https://masato-lab.pages.dev/media/'+i+'.png',secretRoom:false}));
  portfolio.push({title:'PRIVATE_SECRET',secretRoom:true,image:'https://masato-lab.pages.dev/secret.png'});
  const mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:readFileSync('worker/index.js','utf8'),compatibilityDate:'2026-10-30',d1Databases:['DB'],outboundService:async req=>{
+  if (req.url === 'https://masato-lab.pages.dev/shared/ai/policy.json') {
+    assert.equal(req.headers.has('Authorization'),false);
+    return Response.json({profiles:{},prices:{openai:{}}});
+  }
+  if (req.url === 'https://api.openai.com/v1/models') return Response.json({data:['gpt-6.1-sol','gpt-6-astra','gpt-4.1-mini'].map(id=>({id}))});
+
   const url=new URL(req.url);if(url.hostname==='cloudflare-dns.com')return dns();
   if(url.hostname==='masato-lab.pages.dev'){
    assert.equal(req.headers.has('Authorization'),false);assert.equal(req.headers.has('Cookie'),false);pageFetches.push(url.pathname);
@@ -91,11 +103,17 @@ test('Cloudflare dynamic portfolio: public JSON and sampled image pixels reach b
  try{
  const db=await mf.getD1Database('DB');await db.exec(readFileSync('migrations/0001_public_beta_limits.sql','utf8').replaceAll('\n',' '));
  const r=await mf.dispatchFetch('https://mirror.test/api/run',{method:'POST',headers:{Origin:'https://mirror.test',Authorization:'Bearer sk-local-placeholder','CF-Connecting-IP':'192.0.2.10'},body:JSON.stringify({...input,question:'https://masato-lab.pages.dev/portfolio どれが好き？'})});
- const data=await r.json();assert.equal(r.status,200,JSON.stringify(data));assert.equal(data.sources[0].itemCount,5);assert.equal(data.sources[0].contentMode,'public-data');assert.equal(data.sources[0].imagesProvided.length,3);assert.ok(!JSON.stringify(data.sources).includes('data:image'));assert.ok(!JSON.stringify(data).includes('PRIVATE_SECRET'));assert.deepEqual(modelCalls[0].webSources,modelCalls[1].webSources);assert.deepEqual(modelCalls[0].sourceImageReferences,modelCalls[1].sourceImageReferences);assert.deepEqual(pageFetches,['/portfolio','/api/data','/media/0.png','/media/2.png','/media/4.png']);
+ const data=await r.json();assert.equal(r.status,200,JSON.stringify(data));assert.equal(data.sources[0].itemCount,5);assert.equal(data.sources[0].contentMode,'public-data');assert.equal(data.sources[0].imagesProvided.length,3);assert.ok(!JSON.stringify(data.sources).includes('data:image'));assert.ok(!JSON.stringify(data).includes('PRIVATE_SECRET'));assert.deepEqual(modelCalls[0].webSources,modelCalls[1].webSources);assert.deepEqual(modelCalls[0].sourceImageReferences,modelCalls[1].sourceImageReferences);assert.deepEqual(pageFetches.slice(0,2),['/portfolio','/api/data']);assert.deepEqual(pageFetches.slice(2).sort(),['/media/0.png','/media/2.png','/media/4.png']);
  }finally{await mf.dispose();}
 });
 test('Cloudflare reader reports a framework-only page as incomplete rather than success',async()=>{
  const mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:readFileSync('worker/index.js','utf8'),compatibilityDate:'2026-10-30',d1Databases:['DB'],outboundService:async req=>{
+  if (req.url === 'https://masato-lab.pages.dev/shared/ai/policy.json') {
+    assert.equal(req.headers.has('Authorization'),false);
+    return Response.json({profiles:{},prices:{openai:{}}});
+  }
+  if (req.url === 'https://api.openai.com/v1/models') return Response.json({data:['gpt-6.1-sol','gpt-6-astra','gpt-4.1-mini'].map(id=>({id}))});
+
  const url=new URL(req.url);if(url.hostname==='cloudflare-dns.com')return dns();if(url.hostname==='reader.example.org')return new Response('<html><body><div id="root">Loading the application.</div><script>render()</script></body></html>',{headers:{'Content-Type':'text/html'}});
  const b=await req.json();const p=JSON.parse(b.input[0].content);assert.equal(p.webSources[0].status,'error');assert.equal(p.webSources[0].text,'');return Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(answer)}]}]});
  }}));

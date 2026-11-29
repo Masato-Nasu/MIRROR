@@ -1,6 +1,7 @@
 import {run,validateInput} from './core.ts';
 import {loadPages,pageLinks,loadPageImages} from './urls.ts';
 import {OpenAIProvider} from './provider.ts';
+import {discoverAI,readConsent} from './shared-ai.mjs';
 interface Statement{bind(...values:unknown[]):Statement;first<T>():Promise<T|null>;run():Promise<unknown>}
 interface DB{prepare(sql:string):Statement}
 interface Env{DB?:DB;ASSETS?:{fetch(request:Request):Promise<Response>}}
@@ -23,7 +24,32 @@ export async function api(request:Request,env:Env):Promise<Response|null>{
    const sources=await loadPages(input.question,request.signal,url.origin);
    const userImageCount=(input.images?.length??0)+input.history.reduce((n,h)=>n+(h.images?.length??0),0);
    const sourceImages=await loadPageImages(sources,request.signal,url.origin,Math.min(3,6-userImageCount));
-   const result=await run({...input,sources,sourceImages},new OpenAIProvider(auth.slice(7),request.signal));return json(result);
+   const catalog=await discoverAI({headers:{Authorization:auth},signal:request.signal},{
+    consent:readConsent(request),loadPolicy:signal=>fetch('https://masato-lab.pages.dev/shared/ai/policy.json',{signal,redirect:'manual',cache:'no-store'})
+   });
+   if(catalog instanceof Response)return json({error:'利用可能なモデル一覧を確認できません。APIキーと権限を確認してください。'},catalog.status);
+   const resolve=async(choice:string)=>{
+    if(['mirror-quality','mirror-maximum','mirror-economy'].includes(choice))return (await catalog.resolve(choice)).model;
+    if(catalog.available.has(choice))return choice;
+    const previous=catalog.previousProfile(choice,'mirror-');
+    if(previous)return (await catalog.resolve(previous)).model;
+    throw Error('API_MODEL');
+   };
+   const roles=input.mode==='NORMAL'?[input.cognitionModel]:[input.cognitionModel,input.metaModel];
+   const resolved:string[]=[];
+   const notices:{token:string,message:string}[]=[];
+   for(const role of roles){
+    try{resolved.push(await resolve(role));}
+    catch(error){
+     if(error instanceof Error && error.name==='ModelConsent' && 'token' in error && typeof error.token==='string'){
+      notices.push({token:error.token,message:error.message});
+     }else{return json({error:error instanceof Error?error.message:'モデルを取得できません。'},409);}
+    }
+   }
+   if(notices.length)return json({error:[...new Set(notices.map(n=>n.message))].join('\n'),modelConsent:notices.map(n=>n.token)},409);
+   const [cognitionModel,metaModel=input.metaModel]=resolved;
+   const result=await run({...input,cognitionModel,metaModel,sources,sourceImages},new OpenAIProvider(auth.slice(7),request.signal,
+    (_,options)=>catalog.generate('responses',JSON.parse(String(options?.body)).model,options!)));return json(result);
   }
   if(url.pathname==='/api/vault'&&['PUT','POST','DELETE'].includes(request.method)){
    if(!env.DB)return json({error:'D1保管庫が未設定です。端末保存とJSON書き出しを利用できます。'},503);
